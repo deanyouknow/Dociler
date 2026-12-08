@@ -71,6 +71,49 @@ fn test_install_sh_help() {
         stdout.contains("--checksum"),
         "Help text must document --checksum option"
     );
+    assert!(
+        stdout.contains("latest"),
+        "Help text must document latest-release resolution"
+    );
+}
+
+#[test]
+fn test_install_sh_missing_release_reports_source_fallback() {
+    let root = repo_root();
+    let install_sh = root.join("install.sh");
+    let dest_dir = TempDir::new("install-no-release");
+
+    // Point the release API at a closed loopback port so resolution fails
+    // deterministically without network access.
+    let output = Command::new("sh")
+        .arg(&install_sh)
+        .arg("--dir")
+        .arg(dest_dir.path())
+        .env("DOCILER_VERSION", "")
+        .env("DOCILER_FILE", "")
+        .env("DOCILER_API_URL", "http://127.0.0.1:1")
+        .output()
+        .expect("execute install.sh without a reachable release API");
+
+    assert!(
+        !output.status.success(),
+        "install.sh must fail when the latest release cannot be resolved"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Could not determine the latest Dociler release"),
+        "Error must explain that the release lookup failed: {}",
+        stderr
+    );
+    assert!(
+        stderr.contains("install.sh --file target/release/dociler"),
+        "Error must document the source-build fallback: {}",
+        stderr
+    );
+    assert!(
+        !dest_dir.path().join("dociler").exists(),
+        "Failed resolution must not install a binary"
+    );
 }
 
 #[test]
@@ -339,9 +382,37 @@ fn test_package_release_script() {
         manifest_text.contains("dociler-v"),
         "SHA256SUMS must reference created package"
     );
+    assert!(
+        manifest_text.contains("linux-x86_64"),
+        "SHA256SUMS must reference the packaged target"
+    );
 
     // Clean up test dist files
     let _ = fs::remove_dir_all(&dist_dir);
+}
+
+#[test]
+fn test_package_release_rejects_mismatched_tag() {
+    let root = repo_root();
+    let package_sh = root.join("scripts").join("package_release.sh");
+
+    let output = Command::new("bash")
+        .arg(&package_sh)
+        .env("DOCILER_RELEASE_TAG", "v9.9.9")
+        .current_dir(&root)
+        .output()
+        .expect("execute package_release.sh with a mismatched tag");
+
+    assert!(
+        !output.status.success(),
+        "package_release.sh must refuse a tag that does not match Cargo.toml"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("does not match Cargo.toml version"),
+        "Error must explain the version mismatch: {}",
+        stderr
+    );
 }
 
 #[test]

@@ -48,12 +48,18 @@ It never installs Docker, Python, Ollama, model weights, or system-wide services
 
 ### macOS and Linux
 
+The installer resolves the latest published GitHub release for your platform and
+verifies the archive against the release `SHA256SUMS` manifest:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/deanyouknow/Dociler/main/install.sh | sh
 ```
 
-Or run `install.sh` locally:
+Pin a specific release, or install a locally built binary:
+
 ```sh
+./install.sh --version v0.1.0
+./install.sh --file target/release/dociler
 ./install.sh --help
 ./install.sh --dry-run
 ```
@@ -64,11 +70,29 @@ Or run `install.sh` locally:
 irm https://raw.githubusercontent.com/deanyouknow/Dociler/main/install.ps1 | iex
 ```
 
-Or run `install.ps1` locally:
+Pin a specific release, or install a locally built binary:
+
 ```powershell
+.\install.ps1 -Version v0.1.0
+.\install.ps1 -File target\release\dociler.exe
 .\install.ps1 -Help
 .\install.ps1 -DryRun
 ```
+
+If the repository has no published release yet, `install.sh`/`install.ps1` stop
+with an explicit message instead of downloading a missing asset. Install from
+source in that case:
+
+```sh
+git clone https://github.com/deanyouknow/Dociler.git
+cd Dociler
+cargo build --release --locked
+./install.sh --file target/release/dociler
+```
+
+Release artifacts are built and published by the tag-driven
+`.github/workflows/release.yml` workflow; see
+[Testing and release gates](docs/testing-and-release.md#automated-release-publishing).
 
 Developers can run the CLI from source:
 

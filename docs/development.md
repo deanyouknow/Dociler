@@ -12,7 +12,7 @@ The Dociler v1 implementation is complete across Milestones M1 through M10:
 - **M7**: Embedded immutable versioned Markdown skill modules, deterministic task-relevant skill selection, 5-layer prompt hierarchy with subordinate client preferences, and transparent model profile aliasing (`dociler-lite`, `dociler-pro`).
 - **M8**: Local and remote API behavior: Dociler-managed loopback `llama-server` router lifecycle on ephemeral ports with internal auth keys, gateway concurrency rate limiting (HTTP 429), `/v1/chat/completions` parameter bounds and SSE streaming, `/v1/documents/analyze` multipart pipeline with sandboxed extraction and RAII cleanup, destination-bound remote document consent gate, and OpenAPI 3.1 specification.
 - **M9**: Privacy guarantees (zero telemetry, strictly ephemeral in-memory storage of chats/prompts/indexes/extracted text, mode `0o600` staging files), golden document test suite for all 7 formats with Indonesian/Unicode coverage and hostile/negative fixtures, adversarial prompt injection defense with delimiter sanitization, citation hallucination prevention, and formal model quality gate evaluations.
-- **M10**: Native user-local standalone installers (`install.sh` for macOS/Linux, `install.ps1` for Windows), automated release packaging pipeline (`scripts/package_release.sh`), `NOTICE` attribution file, and installer integration test suite.
+- **M10**: Native user-local standalone installers (`install.sh` for macOS/Linux, `install.ps1` for Windows) that resolve the latest published release and fail closed on checksum verification, automated release packaging pipeline (`scripts/package_release.sh`), tag-driven multi-platform publishing (`.github/workflows/release.yml`), `NOTICE` attribution file, and installer integration test suite.
 
 See [Configuration](configuration.md) and [Remote providers](remote-providers.md) for commands and boundaries.
 
@@ -204,6 +204,6 @@ foundation CI run. Dependabot monitors future Cargo dependencies and Actions pin
 7. **M7**: Embedded immutable Markdown skills, deterministic task-relevant selection, 5-layer prompt assembly, and model profile aliasing.
 8. **M8**: Local and remote API behavior: managed loopback `llama-server` router lifecycle, gateway concurrency rate limiting (HTTP 429), `/v1/chat/completions`, multipart `/v1/documents/analyze`, remote document consent gate, and OpenAPI 3.1.
 9. **M9**: Privacy guarantees (zero telemetry, non-persistence), golden document fixtures across all 7 formats, Indonesian/Unicode test matrix, adversarial prompt injection defense, citation validation, and model quality gates.
-10. **M10**: Native user-local installers (`install.sh` for macOS/Linux, `install.ps1` for Windows), release packaging pipeline (`scripts/package_release.sh`), `NOTICE` attribution, and installer integration test suite.
+10. **M10**: Native user-local installers (`install.sh` for macOS/Linux, `install.ps1` for Windows) with latest-release resolution and fail-closed checksums, release packaging pipeline (`scripts/package_release.sh`), tag-driven release publishing, `NOTICE` attribution, and installer integration test suite.
 
 These milestones organize the approved v1 scope; they do not waive any release gate. Consult `CHECKPOINT.md` for actual progress and append a record after each meaningful unit of work.

@@ -125,6 +125,30 @@ If neither passes, do not publish that stable tier.
 10. The protected release is published only after all advertised-platform gates
     pass; partial platform support is stated explicitly rather than implied.
 
+## Automated release publishing
+
+`.github/workflows/release.yml` publishes a GitHub release for every pushed tag.
+The tag must be exactly `v<workspace version>` from `Cargo.toml`; the workflow
+fails otherwise, and `scripts/package_release.sh` enforces the same rule locally
+through `DOCILER_RELEASE_TAG`.
+
+1. Confirm the release checklist above at the release commit.
+2. Push the matching tag, for example `git tag v0.1.0-dev && git push origin v0.1.0-dev`
+   (requires explicit authorization).
+3. The workflow builds and smoke-tests the release binary on each native runner:
+   `linux-x86_64`, `linux-aarch64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`.
+4. Each runner packages `dociler-v<VERSION>-<TARGET>.tar.gz` (or `.zip` on
+   Windows) containing the binary, `LICENSE`, `NOTICE`, and `README.md`.
+   Packaging refuses to label an artifact for a non-native target.
+5. The publish job downloads all five bundles, generates one combined
+   `SHA256SUMS`, verifies every target is present, and creates (or updates) the
+   GitHub release.
+
+`install.sh` and `install.ps1` resolve `releases/latest` when no version is given,
+download the matching asset for the host target, and abort unless the archive
+matches its `SHA256SUMS` entry. A missing release, missing target asset, or
+missing checksum produces an actionable error and leaves no binary installed.
+
 ## Current baseline
 
 M1 introduces a Rust executable and CLI integration tests covering help/version,

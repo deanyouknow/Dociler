@@ -1,10 +1,13 @@
 # Project Checkpoint
 
-Last updated: 2026-10-07T03:36:00Z
+Last updated: 2026-12-08T13:40:11Z
 
 ## Current status
 
-**Status:** M3 remote text flow, M4 hardware preflight/downloads/installed runtime/model load probe, M5 complete document processing pipeline, M6 terminal experience and permissions, M7 skills and prompt construction, M8 local and remote API behavior, M9 privacy, golden fixtures, adversarial security tests, and model quality gates, and M10 native installers (install.sh, install.ps1), release packaging, and release checklist are locally implemented. Local model chat remains strictly disabled pending full-context memory, process-group peak RSS, and model quality qualification gates.
+**Status:** M3 remote text flow, M4 hardware preflight/downloads/installed runtime/model load probe, M5 complete document processing pipeline, M6 terminal experience and permissions, M7 skills and prompt construction, M8 local and remote API behavior, M9 privacy, golden fixtures, adversarial security tests, and model quality gates, and M10 native installers (install.sh, install.ps1), release packaging, and release checklist are locally implemented. Installers now resolve the latest
+published GitHub release and refuse unverified downloads, and the tag-driven
+`.github/workflows/release.yml` publishes all five platform bundles with a
+combined `SHA256SUMS`. Local model chat remains strictly disabled pending full-context memory, process-group peak RSS, and model quality qualification gates.
 
 **Active milestone:** Milestone M10 — Native installers, release packaging, and release checklist complete.
 
@@ -289,7 +292,8 @@ profile changed. Added ADR-016 and tests, bringing the Linux suite to 56.
 
 ## Work in progress
 
-None.
+None. Local model/GGUF qualification remains intentionally out of scope and must
+not be exercised on this development host (it previously crashed the machine).
 
 ## Next recommended task
 
@@ -446,6 +450,12 @@ repository or shell startup files. Use the normal rustup setup described in
   model quality gate metrics (Lite: >=85% accuracy, >=95% citations, 0 invented values,
   8K context, <=5.5 GiB peak RSS; Pro: >=92% accuracy, >=97% citations, 0 invented values,
   16K context, <=11.5 GiB peak RSS).
+- ADR-040: Installers resolve the latest published GitHub release, require a
+  SHA-256 value from `--checksum` or the release `SHA256SUMS` for remote installs,
+  report missing releases with the source-build fallback, and publish atomically;
+  `.github/workflows/release.yml` builds/tests on each native target, refuses
+  mismatched tags or mislabeled targets, and publishes one release with all five
+  bundles plus a combined `SHA256SUMS`.
 - ADR-039: User-local standalone installer scripts and distribution release packaging:
   Standalone user-local installers (`install.sh`, `install.ps1`) targeting `~/.local/bin`
   and `%LOCALAPPDATA%\Programs\Dociler\bin`, zero superuser/root permissions, strict
@@ -454,6 +464,18 @@ repository or shell startup files. Use the normal rustup setup described in
   and `NOTICE` attribution for Apache-2.0, Qwen models, and llama.cpp.
 
 ## Verification
+
+### Installer release readiness — 2026-12-08
+
+- **passed:** `sh -n install.sh` (POSIX syntax).
+- **passed:** `sh install.sh --dry-run` and `sh install.sh --dry-run --file target/release/dociler` (no network, no mutation).
+- **passed:** `sh install.sh --dir /tmp/dociler-install-check --file target/release/dociler`; installed binary reports `dociler 0.1.0-dev`.
+- **passed:** `cargo test -p dociler --test installer` (10 passed), including new latest-release failure and mismatched-tag tests.
+- **passed:** `cargo fmt --all -- --check`.
+- **passed:** `python3 scripts/check_docs.py` (17 Markdown files, 68 relative links, README coverage).
+- **passed:** PyYAML parse of `.github/workflows/release.yml` (jobs: verify, build, publish) and `.github/workflows/ci.yml`.
+- **passed:** `git diff --check`.
+- **not run:** `install.ps1` execution (no PowerShell on this Linux host); GitHub release workflow (not pushed; publication requires authorization); any local model or GGUF qualification (deliberately excluded on this host).
 
 ### M10 Native installers, release packaging, and release checklist — 2026-10-07
 
@@ -1134,3 +1156,4 @@ Do not delete or reorder entries. Append corrections and future progress.
 | 2026-10-07T03:03:00Z | Antigravity | Milestone M9: Privacy, tests, and release gates | Golden document fixtures for all formats (MD, TXT, PDF, DOCX, DOC, RTF, ODT), Indonesian/Unicode test suite, negative fixtures (encrypted, malformed, image-only, bombs), adversarial prompt injection & path traversal security tests, privacy non-persistence & zero-telemetry audits, model-quality evaluation suite, release checklist validation | crates/dociler-core/tests/, crates/dociler-core/src/, docs/decisions.md, CHECKPOINT.md | passed: fmt, clippy, 244 workspace tests, test_tui_pty.py, check_docs.py, git diff --check | COMPLETE; M9 PRIVACY & GATES COMPLETE | Milestone M10: Installer scripts (install.sh / install.ps1), release checklist validation, and packaging |
 | 2026-10-07T03:29:24Z | Antigravity | Implement Milestone M10 native installers, release packaging, and release checklist | Repository-level install.sh (macOS/Linux) and install.ps1 (Windows), automated release packaging script, installer integration tests, release checklist validation, ADR-039 | install.sh, install.ps1, scripts/package_release.sh, crates/dociler/tests/installer.rs, NOTICE, README.md, docs/decisions.md, CHECKPOINT.md | passed: fmt, clippy, 252 workspace tests, test_tui_pty.py, check_docs.py, git diff --check | COMPLETE; M10 INSTALLERS & PACKAGING COMPLETE | Post-v1 deferred roadmap review and continuous qualification on hosted hardware |
 | 2026-10-07T03:41:00Z | Antigravity | Align documentation and product requirements with complete v1 implementation (M1-M10) and post-v1 deferred roadmap | Updated README.md status block, docs/development.md implementation overview and milestone sequence (M1-M10), docs/product-requirements.md post-v1 deferred roadmap (spreadsheets, presentations, OCR pack, connectors, Docker) | README.md, docs/development.md, docs/product-requirements.md, CHECKPOINT.md | passed: check_docs.py, git diff --check, 252 tests | COMPLETE | Project v1 implementation complete; continuous integration and hosted platform testing |
+| 2026-12-08T13:40:11Z | Codebuff | Fix installer release resolution and add automated release publishing | Replaced the hardcoded dev-version download with latest GitHub release resolution, fail-closed checksum verification, actionable missing-release diagnostics, atomic install, packaging/version guards, tag-driven multi-platform release workflow, and documentation; no local model or GGUF testing on this host | install.sh, install.ps1, scripts/package_release.sh, .github/workflows/release.yml, crates/dociler/tests/installer.rs, README.md, docs/development.md, docs/testing-and-release.md, docs/decisions.md, CHECKPOINT.md | passed: sh -n, dry-run, local install smoke, `cargo test -p dociler --test installer` (10), cargo fmt --check, check_docs.py, YAML parse, git diff --check; not run: install.ps1 execution, GitHub release workflow (not pushed), local model/GGUF qualification (excluded) | COMPLETE | Push the repository and create/push a tag matching the Cargo.toml version to publish the first release; verify installers on macOS/Windows |

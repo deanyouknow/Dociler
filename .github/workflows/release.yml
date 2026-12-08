@@ -1,0 +1,142 @@
+name: Release
+
+# Publishing a tag is what makes install.sh/install.ps1 work: the installers
+# download dociler-v<VERSION>-<TARGET>.(tar.gz|zip) and the matching SHA256SUMS
+# from the GitHub release. The tag must equal v<Cargo.toml workspace version>.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Release gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: |
+          TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+
+      - run: cargo test --workspace --all-targets --locked
+      - run: cargo test --workspace --doc --locked
+      - run: python3 scripts/check_docs.py
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: linux-aarch64
+          - os: macos-14
+            target: macos-arm64
+          - os: macos-15-intel
+            target: macos-x86_64
+          - os: windows-2022
+            target: windows-x86_64
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        shell: bash
+        run: |
+          TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+
+      - name: Verify tag matches Cargo.toml version
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match Cargo.toml version '${VERSION}'. Expected tag v${VERSION}."
+            exit 1
+          fi
+
+      - name: Build release binary
+        run: cargo build --workspace --release --locked
+
+      - name: Smoke test release binary
+        shell: bash
+        run: |
+          BIN=./target/release/dociler
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            BIN="${BIN}.exe"
+          fi
+          "$BIN" --version
+          "$BIN" doctor
+
+      - name: Package release bundle
+        shell: bash
+        env:
+          DOCILER_RELEASE_TAG: ${{ github.ref_name }}
+        run: bash scripts/package_release.sh "${{ matrix.target }}"
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: target/dist/dociler-*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum dociler-* > SHA256SUMS
+          cat SHA256SUMS
+          for target in linux-x86_64 linux-aarch64 macos-arm64 macos-x86_64 windows-x86_64; do
+            if ! grep -q -- "-${target}\." SHA256SUMS; then
+              echo "::error::Missing release asset for ${target}."
+              exit 1
+            fi
+          done
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "Dociler ${TAG}" \
+              --generate-notes
+          fi

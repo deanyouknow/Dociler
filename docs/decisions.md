@@ -742,3 +742,41 @@ destructive operations.
 **Why:** Satisfies product requirements for native, zero-dependency installation without requiring Docker, Python, or external package managers, while ensuring verifiable cryptographic integrity and complete transparency of upstream model and runtime provenance.
 
 **Rejected:** Requiring root/sudo or system-wide package managers (brew, apt) for installation; downloading multi-gigabyte models or runtimes during application install; installing systemd services or persistent daemons; omitting cryptographic checksum verification.
+
+## ADR-040: Installer release resolution, fail-closed verification, and tag-driven publishing
+
+**Decision:** Make the published GitHub release the single source of installable
+binaries, and never install an unverified remote archive:
+1. **Latest-release resolution:** `install.sh` and `install.ps1` treat an omitted
+   `--version`/`-Version` as `latest` and resolve the tag from
+   `GET /repos/<repo>/releases/latest` (`DOCILER_API_URL` overrides the API base
+   for mirrors and tests). An explicit tag or `--file` bypasses resolution.
+2. **Fail-closed checksums:** A remote install requires a SHA-256 value, either
+   from `--checksum` or from the release `SHA256SUMS` manifest. A missing
+   manifest, a missing entry for the target archive, or a mismatched hash aborts
+   before installation. Local `--file` installs remain explicitly user-trusted.
+3. **Actionable failures:** Missing releases and missing target assets report the
+   attempted URL, the published-releases page, and the source-build fallback
+   instead of a bare HTTP 404.
+4. **Atomic publication:** Downloads stage in a private temporary directory, the
+   archive is extracted into a dedicated directory, the binary must be a regular
+   file, and the final binary is published through a same-directory temporary
+   file plus rename.
+5. **Tag-driven release workflow:** `.github/workflows/release.yml` runs on `v*`
+   tags, requires the tag to equal `v<Cargo.toml version>`, builds and smoke-tests
+   on each native runner (Linux x86-64/aarch64, macOS arm64/x86-64, Windows
+   x86-64), packages with `scripts/package_release.sh`, and publishes one release
+   with all bundles and a combined `SHA256SUMS`. The packaging script refuses to
+   label an artifact for a target it was not built on.
+
+**Why:** The previous installers defaulted to a hardcoded `v0.1.0-dev` tag that
+no release ever published, so every default installation failed with a 404.
+Resolution makes a release the deployable unit, and mandatory checksums prevent
+silently accepting an unverified or partially published bundle. A tag-driven
+workflow keeps the tag, binary, and checksum manifest consistent.
+
+**Rejected:** Keeping a hardcoded default version; treating `SHA256SUMS` as
+optional for remote installs; cross-compiling and relabeling a host binary for
+another target; publishing one release job per platform with colliding
+`SHA256SUMS` asset names; installing a binary directly over the destination
+without a rename.

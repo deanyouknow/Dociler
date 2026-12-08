@@ -6,7 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/deanyouknow/Dociler/main/install.sh | sh
 #
 # Options (via flags or environment variables):
-#   -v, --version <VER>    Specify version to install (default: latest release or DOCILER_VERSION)
+#   -v, --version <VER>    Version tag to install, or 'latest' (default: latest release)
 #   -d, --dir <DIR>        Installation directory (default: ~/.local/bin or DOCILER_INSTALL_DIR)
 #   -t, --target <TARGET>  Platform target override (e.g. linux-x86_64, macos-arm64)
 #   -f, --file <PATH>      Install from local archive or binary directly
@@ -17,7 +17,9 @@
 set -eu
 
 DEFAULT_REPO="deanyouknow/Dociler"
+DEFAULT_API_URL="https://api.github.com"
 REPO="${DOCILER_REPO:-$DEFAULT_REPO}"
+API_URL="${DOCILER_API_URL:-$DEFAULT_API_URL}"
 VERSION="${DOCILER_VERSION:-}"
 INSTALL_DIR="${DOCILER_INSTALL_DIR:-}"
 TARGET="${DOCILER_TARGET:-}"
@@ -33,7 +35,7 @@ Usage:
   install.sh [options]
 
 Options:
-  -v, --version <VER>     Version tag to install (e.g., v0.1.0)
+  -v, --version <VER>     Version tag to install (e.g., v0.1.0), or 'latest'
   -d, --dir <DIR>         Installation directory (default: ~/.local/bin)
   -t, --target <TARGET>   Target platform (linux-x86_64, linux-aarch64, macos-arm64, macos-x86_64)
   -f, --file <PATH>       Install directly from local archive or binary
@@ -42,12 +44,16 @@ Options:
   -h, --help              Show this help message
 
 Environment variables:
-  DOCILER_VERSION         Version to install
+  DOCILER_VERSION         Version tag to install, or 'latest'
   DOCILER_INSTALL_DIR     Destination directory for the dociler binary
   DOCILER_REPO            GitHub repository (default: deanyouknow/Dociler)
+  DOCILER_API_URL         GitHub API base URL used to resolve the latest release
   DOCILER_TARGET          Target platform override
   DOCILER_FILE            Local archive path override
   DOCILER_CHECKSUM        Expected SHA-256 checksum
+
+Release installs are downloaded from the published GitHub release and verified
+against its SHA256SUMS manifest. Installation aborts if no checksum is available.
 
 Safety note:
   Dociler is a standalone, local-first application. This installer copies a single
@@ -56,26 +62,53 @@ Safety note:
 EOF
 }
 
+print_source_fallback() {
+  echo "If no release has been published yet, build and install from source:" >&2
+  echo "  git clone https://github.com/$REPO.git" >&2
+  echo "  cd Dociler && cargo build --release --locked" >&2
+  echo "  ./install.sh --file target/release/dociler" >&2
+}
+
 # Parse command-line flags
 while [ $# -gt 0 ]; do
   case "$1" in
     -v|--version)
+      if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "Error: $1 requires a value." >&2
+        exit 1
+      fi
       VERSION="$2"
       shift 2
       ;;
     -d|--dir)
+      if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "Error: $1 requires a value." >&2
+        exit 1
+      fi
       INSTALL_DIR="$2"
       shift 2
       ;;
     -t|--target)
+      if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "Error: $1 requires a value." >&2
+        exit 1
+      fi
       TARGET="$2"
       shift 2
       ;;
     -f|--file)
+      if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "Error: $1 requires a value." >&2
+        exit 1
+      fi
       LOCAL_FILE="$2"
       shift 2
       ;;
     -c|--checksum)
+      if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "Error: $1 requires a value." >&2
+        exit 1
+      fi
       EXPECTED_CHECKSUM="$2"
       shift 2
       ;;
@@ -153,28 +186,33 @@ if [ -z "$INSTALL_DIR" ]; then
   fi
 fi
 
-# Default version fallback if unset
-if [ -z "$VERSION" ]; then
-  VERSION="v0.1.0-dev"
-fi
-
-# Ensure version has 'v' prefix for release tag URL formatting
-case "$VERSION" in
-  v*) ;;
-  *) VERSION="v$VERSION" ;;
-esac
-
-echo "Dociler Installer"
-echo "================="
-echo "Target Platform : $TARGET"
-echo "Version         : $VERSION"
-echo "Install Dir     : $INSTALL_DIR"
-
 if [ "$DRY_RUN" -eq 1 ]; then
+  if [ -n "$LOCAL_FILE" ]; then
+    DISPLAY_VERSION="${VERSION:-local file}"
+  else
+    DISPLAY_VERSION="${VERSION:-latest (resolved during install)}"
+  fi
+  echo "Dociler Installer"
+  echo "================="
+  echo "Target Platform : $TARGET"
+  echo "Version         : $DISPLAY_VERSION"
+  echo "Install Dir     : $INSTALL_DIR"
   echo ""
   echo "Dry run enabled. No files will be downloaded or modified."
   exit 0
 fi
+
+# Create staging temporary directory with restricted permissions
+TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t 'dociler-install')"
+chmod 0700 "$TMP_DIR"
+STAGED_BINARY=""
+cleanup() {
+  rm -rf "$TMP_DIR"
+  if [ -n "$STAGED_BINARY" ]; then
+    rm -f "$STAGED_BINARY"
+  fi
+}
+trap cleanup EXIT INT TERM
 
 # Hash calculation helper
 calculate_sha256() {
@@ -205,19 +243,59 @@ download() {
   fi
 }
 
-# Create staging temporary directory with restricted permissions
-TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t 'dociler-install')"
-chmod 0700 "$TMP_DIR"
-cleanup() {
-  rm -rf "$TMP_DIR"
+# Resolve the latest published release tag.
+# Uses the GitHub releases API; a repository with no releases returns 404.
+resolve_latest_version() {
+  LATEST_RELEASE_URL="$API_URL/repos/$REPO/releases/latest"
+  LATEST_JSON="$TMP_DIR/latest-release.json"
+
+  echo "Resolving latest Dociler release..."
+  if ! download "$LATEST_RELEASE_URL" "$LATEST_JSON"; then
+    echo "Error: Could not determine the latest Dociler release." >&2
+    echo "Looked up: $LATEST_RELEASE_URL" >&2
+    echo "See published releases: https://github.com/$REPO/releases" >&2
+    print_source_fallback
+    exit 1
+  fi
+
+  VERSION="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"[:space:]]*\)".*/\1/p' "$LATEST_JSON" | head -n 1)"
+  if [ -z "$VERSION" ]; then
+    echo "Error: The latest Dociler release did not report a usable tag name." >&2
+    echo "Looked up: $LATEST_RELEASE_URL" >&2
+    print_source_fallback
+    exit 1
+  fi
+  echo "Resolved latest release: $VERSION"
 }
-trap cleanup EXIT INT TERM
+
+if [ -z "$LOCAL_FILE" ] && { [ -z "$VERSION" ] || [ "$VERSION" = "latest" ]; }; then
+  resolve_latest_version
+fi
+
+if [ -z "$VERSION" ] && [ -n "$LOCAL_FILE" ]; then
+  VERSION="local"
+fi
+
+# Ensure version has 'v' prefix for release tag URL formatting
+if [ "$VERSION" != "local" ]; then
+  case "$VERSION" in
+    v*) ;;
+    *) VERSION="v$VERSION" ;;
+  esac
+fi
+
+echo "Dociler Installer"
+echo "================="
+echo "Target Platform : $TARGET"
+echo "Version         : $VERSION"
+echo "Install Dir     : $INSTALL_DIR"
 
 # Ensure user-local install directory exists
 mkdir -p "$INSTALL_DIR"
 
 ARCHIVE_NAME="dociler-${VERSION}-${TARGET}.tar.gz"
 STAGING_ARCHIVE="$TMP_DIR/$ARCHIVE_NAME"
+SOURCE_BINARY=""
 
 if [ -n "$LOCAL_FILE" ]; then
   echo "Using local file: $LOCAL_FILE"
@@ -241,18 +319,34 @@ else
   CHECKSUM_URL="$RELEASE_BASE_URL/SHA256SUMS"
 
   echo "Downloading $ARCHIVE_NAME..."
-  download "$ARCHIVE_URL" "$STAGING_ARCHIVE"
+  if ! download "$ARCHIVE_URL" "$STAGING_ARCHIVE"; then
+    echo "Error: Failed to download $ARCHIVE_URL" >&2
+    echo "The release '$VERSION' may not exist, or it may not publish an asset for target '$TARGET'." >&2
+    echo "See published releases: https://github.com/$REPO/releases" >&2
+    print_source_fallback
+    exit 1
+  fi
 
-  # If explicit checksum was not provided via flag/env, attempt downloading SHA256SUMS
+  # Remote installs fail closed: an unverified archive is never installed.
   if [ -z "$EXPECTED_CHECKSUM" ]; then
     CHECKSUM_FILE="$TMP_DIR/SHA256SUMS"
-    if download "$CHECKSUM_URL" "$CHECKSUM_FILE" 2>/dev/null; then
-      EXPECTED_CHECKSUM="$(grep "$ARCHIVE_NAME" "$CHECKSUM_FILE" 2>/dev/null | awk '{print $1}' || true)"
+    if ! download "$CHECKSUM_URL" "$CHECKSUM_FILE"; then
+      echo "Error: Could not download the SHA256SUMS manifest for $VERSION." >&2
+      echo "Refusing to install an unverified archive." >&2
+      echo "Re-run with --checksum <SHA256>, or install from a trusted local file with --file." >&2
+      exit 1
+    fi
+    EXPECTED_CHECKSUM="$(grep "[[:space:]]$ARCHIVE_NAME\$" "$CHECKSUM_FILE" 2>/dev/null | awk '{print $1}' | head -n 1 || true)"
+    if [ -z "$EXPECTED_CHECKSUM" ]; then
+      echo "Error: SHA256SUMS for $VERSION has no entry for $ARCHIVE_NAME." >&2
+      echo "Refusing to install an unverified archive." >&2
+      echo "Re-run with --checksum <SHA256>, or install from a trusted local file with --file." >&2
+      exit 1
     fi
   fi
 fi
 
-# Verify checksum if archive is present and checksum is known
+# Verify checksum if an archive was staged and a checksum is known
 if [ -f "$STAGING_ARCHIVE" ]; then
   ACTUAL_CHECKSUM="$(calculate_sha256 "$STAGING_ARCHIVE")"
   if [ -n "$EXPECTED_CHECKSUM" ]; then
@@ -269,20 +363,32 @@ if [ -f "$STAGING_ARCHIVE" ]; then
     echo "Checksum verified: $ACT_LOWER"
   fi
 
-  # Extract binary from archive
-  tar -xzf "$STAGING_ARCHIVE" -C "$TMP_DIR"
+  # Extract into a dedicated directory so archive contents stay contained
+  EXTRACT_DIR="$TMP_DIR/extract"
+  mkdir -p "$EXTRACT_DIR"
+  if ! tar -xzf "$STAGING_ARCHIVE" -C "$EXTRACT_DIR"; then
+    echo "Error: Failed to extract $ARCHIVE_NAME." >&2
+    exit 1
+  fi
+  SOURCE_BINARY="$EXTRACT_DIR/dociler"
+else
+  SOURCE_BINARY="$TMP_DIR/dociler"
 fi
 
-if [ ! -f "$TMP_DIR/dociler" ]; then
-  echo "Error: Failed to find 'dociler' executable in extracted archive." >&2
+if [ -L "$SOURCE_BINARY" ] || [ ! -f "$SOURCE_BINARY" ]; then
+  echo "Error: Failed to find a regular 'dociler' executable in the installed payload." >&2
   exit 1
 fi
 
-chmod 0755 "$TMP_DIR/dociler"
+chmod 0755 "$SOURCE_BINARY"
 
-# Atomically install to target destination
+# Atomically publish into the destination directory without partial binaries
 DEST_BINARY="$INSTALL_DIR/dociler"
-mv "$TMP_DIR/dociler" "$DEST_BINARY"
+STAGED_BINARY="$INSTALL_DIR/.dociler.$$.tmp"
+cp "$SOURCE_BINARY" "$STAGED_BINARY"
+chmod 0755 "$STAGED_BINARY"
+mv -f "$STAGED_BINARY" "$DEST_BINARY"
+STAGED_BINARY=""
 
 echo ""
 echo "Installation complete!"

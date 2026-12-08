@@ -38,7 +38,7 @@ Usage:
   install.ps1 [-Version <ver>] [-InstallDir <dir>] [-Target <target>] [-File <path>] [-Checksum <hash>] [-DryRun] [-NoModifyPath]
 
 Parameters:
-  -Version <ver>     Version tag to install (e.g., v0.1.0, default: v0.1.0-dev)
+  -Version <ver>     Version tag to install (e.g., v0.1.0), or 'latest' (default: latest release)
   -InstallDir <dir>  Installation folder (default: %LOCALAPPDATA%\Programs\Dociler\bin)
   -Target <target>   Platform target (default: windows-x86_64)
   -File <path>       Install directly from local zip archive or dociler.exe
@@ -48,10 +48,14 @@ Parameters:
   -Help              Show this help message
 
 Environment variables:
-  DOCILER_VERSION      Version to install
+  DOCILER_VERSION      Version to install, or 'latest'
   DOCILER_INSTALL_DIR  Installation folder
   DOCILER_REPO         GitHub repository (default: deanyouknow/Dociler)
+  DOCILER_API_URL      GitHub API base URL used to resolve the latest release
   DOCILER_TARGET       Platform target override
+
+Release installs are downloaded from the published GitHub release and verified
+against its SHA256SUMS manifest. Installation aborts if no checksum is available.
 
 Safety note:
   Dociler is a standalone, local-first application. This installer copies a single
@@ -69,15 +73,43 @@ if ($arch -notin @('AMD64', 'x86_64')) {
 }
 
 # Resolve defaults from environment if parameters are omitted
+if (-not $Version -and $env:DOCILER_VERSION) {
+    $Version = $env:DOCILER_VERSION
+}
 if (-not $Version) {
-    if ($env:DOCILER_VERSION) {
-        $Version = $env:DOCILER_VERSION
-    } else {
-        $Version = "v0.1.0-dev"
-    }
+    $Version = "latest"
 }
 
-if (-not ($Version.StartsWith("v"))) {
+if (-not $File -and $env:DOCILER_FILE) {
+    $File = $env:DOCILER_FILE
+}
+
+if ($Version -eq "latest") {
+    if ($File) {
+        $Version = "local"
+    } else {
+        $apiBase = if ($env:DOCILER_API_URL) { $env:DOCILER_API_URL.TrimEnd('/') } else { "https://api.github.com" }
+        $latestUrl = "$apiBase/repos/$Repo/releases/latest"
+        Write-Host "Resolving latest Dociler release..."
+        try {
+            $release = Invoke-RestMethod -Uri $latestUrl -UseBasicParsing -Headers @{ 'User-Agent' = 'dociler-installer' } -ErrorAction Stop
+            $Version = $release.tag_name
+        } catch {
+            $Version = ""
+        }
+        if (-not $Version) {
+            Write-Host "Error: Could not determine the latest Dociler release." -ForegroundColor Red
+            Write-Host "Looked up: $latestUrl" -ForegroundColor Red
+            Write-Host "See published releases: https://github.com/$Repo/releases"
+            Write-Host "If no release has been published yet, build and install from source:"
+            Write-Host "  git clone https://github.com/$Repo.git"
+            Write-Host "  cd Dociler; cargo build --release --locked"
+            Write-Host '  .\install.ps1 -File target\release\dociler.exe'
+            exit 1
+        }
+        Write-Host "Resolved latest release: $Version"
+    }
+} elseif (-not $Version.StartsWith("v")) {
     $Version = "v$Version"
 }
 
@@ -89,10 +121,6 @@ if (-not $InstallDir) {
     } else {
         $InstallDir = Join-Path $env:USERPROFILE ".local\bin"
     }
-}
-
-if (-not $File -and $env:DOCILER_FILE) {
-    $File = $env:DOCILER_FILE
 }
 
 if (-not $Checksum -and $env:DOCILER_CHECKSUM) {
@@ -139,23 +167,44 @@ try {
 
         Write-Host "Downloading $archiveName..."
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12 -bor [System.Net.SecurityProtocolType]::Tls13
-        Invoke-WebRequest -Uri $archiveUrl -OutFile $stagingArchive -UseBasicParsing
+        try {
+            Invoke-WebRequest -Uri $archiveUrl -OutFile $stagingArchive -UseBasicParsing -ErrorAction Stop
+        } catch {
+            Write-Host "Error: Failed to download $archiveUrl" -ForegroundColor Red
+            Write-Host "The release '$Version' may not exist, or it may not publish an asset for target '$Target'." -ForegroundColor Red
+            Write-Host "See published releases: https://github.com/$Repo/releases"
+            Write-Host "If no release has been published yet, build and install from source:"
+            Write-Host "  git clone https://github.com/$Repo.git"
+            Write-Host "  cd Dociler; cargo build --release --locked"
+            Write-Host '  .\install.ps1 -File target\release\dociler.exe'
+            exit 1
+        }
 
+        # Remote installs fail closed: an unverified archive is never installed.
         if (-not $Checksum) {
             $checksumFile = Join-Path $tempDir "SHA256SUMS"
             try {
-                Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumFile -UseBasicParsing
-                if (Test-Path $checksumFile) {
-                    $lines = Get-Content $checksumFile
-                    foreach ($line in $lines) {
-                        if ($line -match "^([a-fA-F0-9]{64})\s+.*$([regex]::Escape($archiveName))") {
-                            $Checksum = $matches[1]
-                            break
-                        }
+                Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumFile -UseBasicParsing -ErrorAction Stop
+            } catch {
+                Write-Host "Error: Could not download the SHA256SUMS manifest for $Version." -ForegroundColor Red
+                Write-Host "Refusing to install an unverified archive."
+                Write-Host "Re-run with -Checksum <SHA256>, or install from a trusted local file with -File."
+                exit 1
+            }
+            if (Test-Path $checksumFile) {
+                $lines = Get-Content $checksumFile
+                foreach ($line in $lines) {
+                    if ($line -match "^([a-fA-F0-9]{64})\s+.*$([regex]::Escape($archiveName))$") {
+                        $Checksum = $matches[1]
+                        break
                     }
                 }
-            } catch {
-                # Optional checksum manifest
+            }
+            if (-not $Checksum) {
+                Write-Host "Error: SHA256SUMS for $Version has no entry for $archiveName." -ForegroundColor Red
+                Write-Host "Refusing to install an unverified archive."
+                Write-Host "Re-run with -Checksum <SHA256>, or install from a trusted local file with -File."
+                exit 1
             }
         }
     }
