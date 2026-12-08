@@ -477,8 +477,11 @@ repository or shell startup files. Use the normal rustup setup described in
 - **failed (fixed in follow-up):** `test_package_release_script` hardcoded
   `linux-x86_64`, so packaging was refused on the `linux-aarch64` and
   `macos-x86_64` runners; the test now uses the host release target.
-- **passed:** `cargo test -p dociler --test installer test_package_release_script -- --exact`
-  and `cargo fmt --all -- --check` after the fix.
+- **fixed:** commit `37bf993` makes the packaging test host-aware; hosted CI
+  then passed on `ubuntu-24.04` (x86_64), `ubuntu-24.04-arm` (aarch64), and
+  `macos-15-intel`, including `test_package_release_script`.
+- **passed:** `cargo test -p dociler --test installer` (10 passed) and
+  `cargo fmt --all -- --check` before that push.
 - **failed (pre-existing, not fixed):** `Native test (macos-14)` — runner
   configuration unsupported; `Native test (windows-2022)` —
   `files_command_discovers_workspace_documents_and_respects_filters` assertion.
