@@ -38,6 +38,24 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// Release target name for the host running the tests, matching the names
+/// `scripts/package_release.sh` produces.
+fn host_release_target() -> &'static str {
+    if cfg!(target_os = "linux") && cfg!(target_arch = "x86_64") {
+        "linux-x86_64"
+    } else if cfg!(target_os = "linux") && cfg!(target_arch = "aarch64") {
+        "linux-aarch64"
+    } else if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
+        "macos-arm64"
+    } else if cfg!(target_os = "macos") && cfg!(target_arch = "x86_64") {
+        "macos-x86_64"
+    } else if cfg!(target_os = "windows") && cfg!(target_arch = "x86_64") {
+        "windows-x86_64"
+    } else {
+        panic!("package_release.sh has no release target for this host")
+    }
+}
+
 #[test]
 fn test_install_sh_help() {
     let root = repo_root();
@@ -358,9 +376,10 @@ fn test_package_release_script() {
     let package_sh = root.join("scripts").join("package_release.sh");
     assert!(package_sh.exists(), "scripts/package_release.sh must exist");
 
+    let target = host_release_target();
     let output = Command::new("bash")
         .arg(&package_sh)
-        .arg("linux-x86_64")
+        .arg(target)
         .current_dir(&root)
         .output()
         .expect("execute package_release.sh");
@@ -383,7 +402,7 @@ fn test_package_release_script() {
         "SHA256SUMS must reference created package"
     );
     assert!(
-        manifest_text.contains("linux-x86_64"),
+        manifest_text.contains(target),
         "SHA256SUMS must reference the packaged target"
     );
 

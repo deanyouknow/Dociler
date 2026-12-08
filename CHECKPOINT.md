@@ -1,6 +1,6 @@
 # Project Checkpoint
 
-Last updated: 2026-12-08T13:40:11Z
+Last updated: 2026-12-08T14:25:47Z
 
 ## Current status
 
@@ -301,7 +301,13 @@ Post-v1 explicitly deferred roadmap review (spreadsheets, presentations, OCR pac
 
 ## Blockers
 
-None.
+- Hosted CI on `main` has failed since at least 2026-10-05, independent of the
+  installer work: the `macos-14` matrix entry resolves to an unsupported
+  `macos-14-arm64-us-default` runner for this repository, and the Windows job
+  fails in the pre-existing `files_command_discovers_workspace_documents_and_respects_filters`
+  CLI test (`stdout` does not contain `docs/spec.docx (Word (.docx)`).
+  Both need a separate, authorized fix; the release workflow uses the same
+  `macos-14` arm64 label and will need a supported runner before the first tag.
 
 Environment note: Rust was absent from the default PATH. Verification used the
 Rust 1.85.1 toolchain and an isolated `/tmp/dociler-cargo` cache; a prior
@@ -464,6 +470,20 @@ repository or shell startup files. Use the normal rustup setup described in
   and `NOTICE` attribution for Apache-2.0, Qwen models, and llama.cpp.
 
 ## Verification
+
+### Hosted CI after the installer push — 2026-12-08
+
+- **passed:** commit `5725d65` pushed to `origin/main`.
+- **failed (fixed in follow-up):** `test_package_release_script` hardcoded
+  `linux-x86_64`, so packaging was refused on the `linux-aarch64` and
+  `macos-x86_64` runners; the test now uses the host release target.
+- **passed:** `cargo test -p dociler --test installer test_package_release_script -- --exact`
+  and `cargo fmt --all -- --check` after the fix.
+- **failed (pre-existing, not fixed):** `Native test (macos-14)` — runner
+  configuration unsupported; `Native test (windows-2022)` —
+  `files_command_discovers_workspace_documents_and_respects_filters` assertion.
+  Earlier `main` runs are failures too, so neither is caused by this work.
+- **not run:** `install.ps1` execution and any local model/GGUF qualification.
 
 ### Installer release readiness — 2026-12-08
 
@@ -1157,3 +1177,4 @@ Do not delete or reorder entries. Append corrections and future progress.
 | 2026-10-07T03:29:24Z | Antigravity | Implement Milestone M10 native installers, release packaging, and release checklist | Repository-level install.sh (macOS/Linux) and install.ps1 (Windows), automated release packaging script, installer integration tests, release checklist validation, ADR-039 | install.sh, install.ps1, scripts/package_release.sh, crates/dociler/tests/installer.rs, NOTICE, README.md, docs/decisions.md, CHECKPOINT.md | passed: fmt, clippy, 252 workspace tests, test_tui_pty.py, check_docs.py, git diff --check | COMPLETE; M10 INSTALLERS & PACKAGING COMPLETE | Post-v1 deferred roadmap review and continuous qualification on hosted hardware |
 | 2026-10-07T03:41:00Z | Antigravity | Align documentation and product requirements with complete v1 implementation (M1-M10) and post-v1 deferred roadmap | Updated README.md status block, docs/development.md implementation overview and milestone sequence (M1-M10), docs/product-requirements.md post-v1 deferred roadmap (spreadsheets, presentations, OCR pack, connectors, Docker) | README.md, docs/development.md, docs/product-requirements.md, CHECKPOINT.md | passed: check_docs.py, git diff --check, 252 tests | COMPLETE | Project v1 implementation complete; continuous integration and hosted platform testing |
 | 2026-12-08T13:40:11Z | Codebuff | Fix installer release resolution and add automated release publishing | Replaced the hardcoded dev-version download with latest GitHub release resolution, fail-closed checksum verification, actionable missing-release diagnostics, atomic install, packaging/version guards, tag-driven multi-platform release workflow, and documentation; no local model or GGUF testing on this host | install.sh, install.ps1, scripts/package_release.sh, .github/workflows/release.yml, crates/dociler/tests/installer.rs, README.md, docs/development.md, docs/testing-and-release.md, docs/decisions.md, CHECKPOINT.md | passed: sh -n, dry-run, local install smoke, `cargo test -p dociler --test installer` (10), cargo fmt --check, check_docs.py, YAML parse, git diff --check; not run: install.ps1 execution, GitHub release workflow (not pushed), local model/GGUF qualification (excluded) | COMPLETE | Push the repository and create/push a tag matching the Cargo.toml version to publish the first release; verify installers on macOS/Windows |
+| 2026-12-08T14:25:47Z | Codebuff | Make the release packaging test host-aware after the first hosted CI run | Push commit 5725d65 and fix the self-introduced CI failure: `test_package_release_script` now passes the host release target instead of a hardcoded `linux-x86_64`, so packaging succeeds on linux-aarch64 and macOS runners; recorded the pre-existing macOS runner and Windows CLI test failures as blockers | crates/dociler/tests/installer.rs, CHECKPOINT.md (installer scripts and release workflow already pushed in 5725d65) | passed: `cargo fmt --all -- --check`, `cargo test -p dociler --test installer test_package_release_script -- --exact` (1 passed) on linux-x86_64; failed: hosted CI `test_package_release_script` before the fix (linux-aarch64, macos-x86_64), pre-existing `Native test (macos-14)` and `Native test (windows-2022)` jobs (not caused by this work, not fixed); not run: install.ps1 execution, local model/GGUF qualification | COMPLETE | Re-run hosted CI for this fix; decide separately whether to fix the unsupported macOS arm64 runner label and the Windows `files_command` assertion before tagging v0.1.0-dev |
